@@ -1,0 +1,47 @@
+---
+# Optional Xdebug. The legacy role compiled Xdebug 2.5.5 from source — that
+# release predates PHP 8 and is unusable. The port installs the distribution
+# xdebug package instead (xdebug 3.x), distro-tracked like the rest of the
+# stack. The legacy xdebug_remote_* options are mapped to xdebug 3 syntax.
+
+- name: XDEBUG | Install distribution xdebug package
+  ansible.builtin.package:
+    name: "{{ 'php82-pecl-xdebug' if ansible_os_family == 'Alpine' else 'php-xdebug' }}"
+    state: present
+  retries: 3
+  register: result
+  until: result is not failed
+  become: true
+  notify: Restart apache2
+
+- name: XDEBUG | Detect installed PHP version (Debian)
+  ansible.builtin.command: php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;'
+  register: _xdebug_php_ver
+  changed_when: false
+  when: ansible_os_family == "Debian"
+
+# phpenmod only scans /etc/php/<version>/mods-available (there is no shared
+# /etc/php/mods-available on Debian/Ubuntu), so write the settings file into
+# the versioned mods-available dir.
+- name: XDEBUG | Publish xdebug remote-debug settings (Debian)
+  ansible.builtin.copy:
+    dest: "/etc/php/{{ _xdebug_php_ver.stdout }}/mods-available/xdebug-sa-lamp.ini"
+    content: |
+      ; Managed by sa-lamp (xdebug 3.x syntax).
+      xdebug.mode = debug
+      xdebug.client_host = {{ xdebug_remote_host | default('127.0.0.1') }}
+      xdebug.start_with_request = yes
+    mode: "0644"
+  become: true
+  when: ansible_os_family == "Debian"
+  notify: Restart apache2
+
+# The distro package only ships its own `20-xdebug.ini` (loads the .so with
+# xdebug's default `develop` mode). Our settings live in a separate
+# mods-available file, which is inert until enabled: phpenmod symlinks it
+# into every SAPI's conf.d so `xdebug.mode = debug` actually takes effect.
+- name: XDEBUG | Enable xdebug settings module (Debian)
+  ansible.builtin.command: "/usr/sbin/phpenmod -v {{ _xdebug_php_ver.stdout }} xdebug-sa-lamp"
+  changed_when: false
+  become: true
+  when: ansible_os_family == "Debian"

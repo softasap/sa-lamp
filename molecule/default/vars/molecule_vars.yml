@@ -1,0 +1,5 @@
+---
+# Keep the distribution's default vhost enabled so the GOLD round-trip in
+# verify.yml can serve a PHP probe from the docroot. The role default is
+# apache2_disable_default: true; the test overrides it for acceptance.
+apache2_disable_default: false

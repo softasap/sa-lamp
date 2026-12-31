@@ -1,2 +1,59 @@
 ---
 # vars file for sa-lamp
+# Per-OS-family package/service names for the three stack legs. Kept in vars
+# (not defaults) because role users never need to override these.
+
+# --- MySQL / MariaDB -------------------------------------------------------
+# The "MySQL" leg installs the distribution's MySQL-compatible server:
+# mariadb-server on Debian/EL, the `mariadb` apk package on Alpine.
+mysql_server_pkg: "{{ 'mariadb-server' if ansible_os_family != 'Alpine' else 'mariadb' }}"
+# Client package (for the console helper / verifier CLI). Debian ships the
+# client inside the server package; Alpine/EL keep it separate.
+mysql_client_pkg: "{{ 'mariadb-client' if ansible_os_family == 'Alpine' else 'default-mysql-client' if ansible_os_family == 'Debian' else 'mariadb' }}"
+# PyMySQL driver package (needed by the mysql_* collection modules).
+mysql_python_pkg: "{{ 'py3-pymysql' if ansible_os_family == 'Alpine' else 'python3-PyMySQL' if ansible_os_family == 'RedHat' else 'python3-pymysql' }}"
+
+# --- Apache ----------------------------------------------------------------
+apache_server_pkg: "{{ 'apache2' if ansible_os_family != 'RedHat' else 'httpd' }}"
+apache_service: "{{ 'apache2' if ansible_os_family != 'RedHat' else 'httpd' }}"
+# Config-syntax checker: apache2ctl sources the Debian envvars (bare
+# apache2 -t fails on ${APACHE_RUN_DIR}); httpd is fine everywhere else.
+apache_config_check: "{{ '/usr/sbin/apache2ctl' if ansible_os_family == 'Debian' else '/usr/sbin/httpd' }}"
+apache_docroot: "{{ '/var/www/localhost/htdocs' if ansible_os_family == 'Alpine' else '/var/www/html' }}"
+# EL httpd does not ship a2enmod; modules are enabled by dropping a
+# LoadModule conf. Maps a friendly module name to its LoadModule directive.
+apache_el_module_map:
+  rewrite: "rewrite_module modules/mod_rewrite.so"
+  ssl: "ssl_module modules/mod_ssl.so"
+  alias: "alias_module modules/mod_alias.so"
+  actions: "actions_module modules/mod_actions.so"
+
+# --- PHP -------------------------------------------------------------------
+# Base interpreter package. Alpine version-pins PHP in the package name
+# (3.19 ships PHP 8.2 -> `php82`); there is no `php8` metapackage.
+php_base_pkg: "{{ 'php' if ansible_os_family != 'Alpine' else 'php82' }}"
+# CLI binary name. Alpine ships only the versioned `php82` (no `php` symlink
+# in the generic/alpine319 box, whose repos are pinned to v3.18).
+php_bin: "{{ 'php82' if ansible_os_family == 'Alpine' else 'php' }}"
+# Apache SAPI: mod_php on Debian/Alpine, php-fpm on EL (mod_php was dropped
+# from RHEL 9).
+php_apache_pkg: "{{ 'libapache2-mod-php' if ansible_os_family == 'Debian'
+                    else 'php-fpm' if ansible_os_family == 'RedHat'
+                    else 'php82-apache2' }}"
+# PHP -> MySQL driver (mysqli + pdo_mysql).
+php_mysql_ext: "{{ 'php-mysql' if ansible_os_family == 'Debian'
+                   else 'php-mysqlnd' if ansible_os_family == 'RedHat'
+                   else 'php82-mysqli' }}"
+# Common non-essential extensions shipped with the stack. Alpine splits
+# everything into versioned subpackages; EL bundles curl into the core
+# php-common (no separate package), so curl is only a separate package on
+# Debian/Alpine.
+php_common_ext: "{{ ['php82-pdo_mysql', 'php82-intl', 'php82-curl', 'php82-gd']
+                    if ansible_os_family == 'Alpine'
+                    else ['php-intl', 'php-curl', 'php-gd'] if ansible_os_family == 'Debian'
+                    else ['php-intl', 'php-gd'] }}"
+# Extensions Composer's installer needs (openssl is always-on on Debian/EL;
+# Alpine ships it as a separate php82-openssl subpackage, and php82-phar is
+# required for the installer to build the phar).
+php_composer_prereq: "{{ ['php82-openssl', 'php82-mbstring', 'php82-phar'] if ansible_os_family == 'Alpine'
+                         else ['php-mbstring'] }}"

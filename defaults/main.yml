@@ -1,77 +1,95 @@
 ---
 # defaults file for sa-lamp
 
-  role_dir: "{{ role_path }}"
+role_dir: "{{ role_path }}"
 
-# unset if you have different recipe for mysql
-  option_install_mysql: true
-# unset if you have different webserver for lamp stack
-  option_install_apache:  true
-# set to true if your image does not include multiverse sources
-  option_enable_multiverse: false
-# set to true, if your image comes with preconfigured ufw to allow incoming http/https
-  option_enable_ufw_http: false
+# unset if you have a different recipe for mysql
+option_install_mysql: true
+# unset if you have a different webserver for the lamp stack
+option_install_apache: true
+# set to true if your image does not include multiverse sources.
+# Modern Ubuntu enables multiverse by default; retained for backwards
+# compatibility but the role no longer adds it (see tasks_apache.yml).
+option_enable_multiverse: false
+# set to true if your image comes with a preconfigured ufw to allow http/https
+option_enable_ufw_http: false
 
-# sa-mysql
-  option_harden_mysql: true
+# sa-mysql (the "MySQL" leg of the stack is served by the distribution's
+# MariaDB package — the MySQL-compatible default on Debian, EL and Alpine,
+# and a drop-in on Ubuntu where the legacy role pulled Oracle MySQL 8.0).
+option_harden_mysql: true
 
-  mysql_root_user: root
-  mysql_root_password: devroot
-
-# /sa-mysql
+mysql_root_user: root
+# Default root password: "development root". Must not contain '#' or ';':
+# MySQL/MariaDB option files (~/.my.cnf) treat them as comment starters.
+mysql_root_password: devroot
 
 # sa-apache
-  apache_mode: "worker" # prefork | worker
-  apache2_disable_default: true
+# worker | prefork. Retained for backwards compatibility: modern Apache
+# ships the event MPM and the distro handles the MPM choice, so this
+# setting is effectively inert on current releases.
+apache_mode: "worker"
+apache2_disable_default: true
 
-  apache_modules:
-    - rewrite
-    - ssl
-# /sa-apache
+apache_modules:
+  - rewrite
+  - ssl
+
+# Alpine: apk subpackages for modules not shipped in the base apache2
+# package; every other module .so ships in apache2 itself.
+apache_alpine_module_packages:
+  ssl: apache2-ssl
+  proxy_fcgi: apache2-proxy
 
 # sa-php-apache
+option_install_xdebug: false
 
-  option_install_xdebug: false
-  php_xdebug_version: 2.5.5
+option_install_composer: true
 
-  option_install_composer: true
+php_apache_user: www-data
+php_apache_group: www-data
 
-  apache_mode: worker # prefork not supported by role design, check sa-lamp
+# default — install the distribution's PHP. The legacy per-version family
+# selector (5.4/5.5/5.6/7.0/7.1/7.2) is removed: those PHP releases are
+# EOL and no longer served by the ondrej PPA the old role used.
+php_family: default
 
-  php_apache_user: www-data
-  php_apache_group: www-data
+php_module_prefix: php
 
+pkg_dependencies_core:
+  - git
+  - curl
+  - unzip
 
-  php_family: default # 5.4 | 5.5 | 5.6 | 7.0 | 7.1 | 7.2 | default
+pkg_dependencies: []
 
-  php_module_prefix: php
+# Additional PHP extensions to install, using DISTRIBUTION package names
+# (e.g. php-xml, php8-mbstring, php-mbstring). The essential LAMP extensions
+# (mysql driver, intl, curl, gd) are already installed by the role, so this
+# list is empty by default. The legacy xmlrpc extension is gone (removed in
+# PHP 8).
+php_extensions_core: []
 
-  pkg_dependencies_core:
-    - git
-    - curl
-    - libmysqlclient-dev
-    - unzip
+php_extensions: []
 
-  pkg_dependencies: []
+timezone: Europe/London
 
-  php_extensions_core:
-    - "{{php_module_prefix}}-mysql"
-    - "{{php_module_prefix}}-intl"
-    - "{{php_module_prefix}}-xmlrpc"
-    - "{{php_module_prefix}}-curl"
-    - "{{php_module_prefix}}-gd"
-
-  php_extensions: []
-
-  timezone: Europe/London
-
-  xdebug_remote_enable: 1
+xdebug_remote_enable: 1
 # IMPORTANT - SETTING BELOW TO 1 ON PROD SERVERS RESULTS TO EXPLOIT
 # AS  xdebug_remote_host is ignored
-  xdebug_remote_connect_back: 0
-  xdebug_remote_host: "127.0.0.1"
+xdebug_remote_connect_back: 0
+xdebug_remote_host: "127.0.0.1"
 
-
-# /sa-php-apache 
-
-
+# Databases / users managed via the mysql_* collection modules. Logins go
+# via the unix socket (robust on all supported platforms).
+mysql_host: "localhost"
+mysql_socket: "{{ '/var/lib/mysql/mysql.sock' if ansible_os_family == 'RedHat' else '/run/mysqld/mysqld.sock' }}"
+mysql_databases: []
+#  - name: app_db
+#    encoding: utf8mb4
+#    collation: utf8mb4_general_ci
+mysql_users: []
+#  - name: app_user
+#    host: "%"
+#    password: secret
+#    priv: "app_db.*:ALL"

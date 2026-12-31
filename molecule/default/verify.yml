@@ -1,0 +1,175 @@
+---
+# Verify the LAMP stack: packages installed, services running, Apache
+# config valid, MariaDB reachable with root credentials, and a GOLD
+# round-trip that executes PHP through Apache and reads a value back from
+# MariaDB (proves the whole LAMP path end-to-end).
+- name: Verify LAMP installation
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Gather package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Set per-family facts
+      ansible.builtin.set_fact:
+        _apache_pkg: "{{ 'apache2' if ansible_os_family != 'RedHat' else 'httpd' }}"
+        _apache_service: "{{ 'apache2' if ansible_os_family != 'RedHat' else 'httpd' }}"
+        _apache_check: "{{ '/usr/sbin/apache2ctl' if ansible_os_family == 'Debian' else '/usr/sbin/httpd' }}"
+        _docroot: "{{ '/var/www/localhost/htdocs' if ansible_os_family == 'Alpine' else '/var/www/html' }}"
+
+    - name: Verify | Assert apache package present
+      ansible.builtin.assert:
+        that:
+          - _apache_pkg in ansible_facts.packages
+        fail_msg: "{{ _apache_pkg }} package is not installed"
+        success_msg: "{{ _apache_pkg }} package is installed"
+
+    - name: Verify | Assert MariaDB server package present
+      ansible.builtin.assert:
+        that:
+          - >-
+            'mariadb-server' in ansible_facts.packages
+            or 'MariaDB-server' in ansible_facts.packages
+            or 'mariadb' in ansible_facts.packages
+        fail_msg: "MariaDB server package is not installed"
+        success_msg: "MariaDB server package is installed"
+
+    - name: Verify | Assert PHP package present
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.packages.keys() | select('match', '^php') | list | length > 0
+        fail_msg: "PHP package is not installed"
+        success_msg: "PHP package is installed"
+
+    - name: Verify | Collect service facts (systemd families)
+      ansible.builtin.service_facts:
+      when: ansible_os_family != 'Alpine'
+
+    - name: Verify | Assert services running (systemd families)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['mariadb.service'].state == 'running'
+          - ansible_facts.services[_apache_service + '.service'].state == 'running'
+        fail_msg: "mariadb or {{ _apache_service }} is not running"
+        success_msg: "mariadb and {{ _apache_service }} are running"
+      when: ansible_os_family != 'Alpine'
+
+    - name: Verify | Assert services running (Alpine / OpenRC)
+      ansible.builtin.command: rc-service {{ item }} status
+      changed_when: false
+      loop:
+        - mariadb
+        - apache2
+      when: ansible_os_family == 'Alpine'
+
+    - name: Verify | Check apache config syntax
+      ansible.builtin.command: "{{ _apache_check }} -t"
+      changed_when: false
+
+    - name: Verify | Query MariaDB version with root credentials
+      ansible.builtin.command:
+        cmd: mariadb --defaults-file=/root/.my.cnf -N -B -e "SELECT VERSION();"
+      register: _mariadb_version
+      changed_when: false
+
+    - name: Verify | Assert a version was reported
+      ansible.builtin.assert:
+        that:
+          - _mariadb_version.stdout | length > 0
+        fail_msg: "MariaDB did not report a version"
+        success_msg: "MariaDB reports {{ _mariadb_version.stdout }}"
+
+    # --- GOLD round-trip: PHP (through Apache) reads a value from MariaDB ---
+    - name: Verify | GOLD | Create probe database and user
+      ansible.builtin.command:
+        cmd: >-
+          mariadb --defaults-file=/root/.my.cnf -e
+          "CREATE DATABASE IF NOT EXISTS lamp_probe;
+           CREATE USER IF NOT EXISTS 'lamp_probe'@'127.0.0.1' IDENTIFIED BY 'lamp_probe';
+           GRANT ALL ON lamp_probe.* TO 'lamp_probe'@'127.0.0.1';
+           FLUSH PRIVILEGES;"
+      changed_when: false
+
+    - name: Verify | GOLD | Write PHP probe into the docroot
+      ansible.builtin.copy:
+        dest: "{{ _docroot }}/lamp_probe.php"
+        content: |
+          <?php
+          $c = @mysqli_connect('127.0.0.1', 'lamp_probe', 'lamp_probe', 'lamp_probe');
+          if (!$c) { echo 'LAMP_FAIL:' . mysqli_connect_error(); exit(1); }
+          $r = mysqli_query($c, 'SELECT VERSION()');
+          echo 'LAMP_OK:' . mysqli_fetch_row($r)[0];
+        mode: "0644"
+
+    - name: Verify | GOLD | Fetch the probe through Apache
+      ansible.builtin.uri:
+        url: http://localhost/lamp_probe.php
+        return_content: true
+      register: _lamp_probe
+
+    - name: Verify | GOLD | Assert PHP executed and read MariaDB
+      ansible.builtin.assert:
+        that:
+          - "'LAMP_OK:' in _lamp_probe.content"
+        fail_msg: "GOLD round-trip failed: {{ _lamp_probe.content }}"
+        success_msg: "GOLD round-trip OK: {{ _lamp_probe.content }}"
+
+    - name: Verify | GOLD | Cleanup probe file
+      ansible.builtin.file:
+        path: "{{ _docroot }}/lamp_probe.php"
+        state: absent
+
+    # --- Xdebug functional proof ---
+    # Runs only when the test opted into xdebug AND on Debian-family, where
+    # the role writes + enables mode=debug settings. Alpine/RedHat install the
+    # package but leave xdebug in its default (develop) mode, so the
+    # "debug mode active" proof is Debian-scoped.
+    - name: Verify | Xdebug | Prove step-debugging is active
+      when:
+        - option_install_xdebug | default(false) | bool
+        - ansible_os_family == "Debian"
+      block:
+        - name: Verify | Xdebug | Query extension + mode
+          ansible.builtin.command: >-
+            php -r 'echo extension_loaded("xdebug") ? "loaded:" . ini_get("xdebug.mode") : "missing";'
+          register: _xdebug_mode
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert extension loaded in debug mode
+          ansible.builtin.assert:
+            that:
+              - "'loaded:debug' in _xdebug_mode.stdout"
+            fail_msg: "Xdebug is not active in debug mode: {{ _xdebug_mode.stdout }}"
+            success_msg: "Xdebug active in debug mode ({{ _xdebug_mode.stdout }})"
+
+        - name: Verify | Xdebug | Find settings ini in mods-available
+          ansible.builtin.command: find /etc/php -path '*/mods-available/xdebug-sa-lamp.ini'
+          register: _xdebug_ini_find
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert settings ini exists
+          ansible.builtin.assert:
+            that:
+              - _xdebug_ini_find.stdout | length > 0
+            fail_msg: "xdebug settings ini is missing from /etc/php/*/mods-available/"
+            success_msg: "xdebug settings ini present"
+
+        - name: Verify | Xdebug | Find enabled cli conf.d module
+          ansible.builtin.command: find /etc/php -path '*/cli/conf.d/*xdebug-sa-lamp*'
+          register: _xdebug_confd
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert settings module is enabled
+          ansible.builtin.assert:
+            that:
+              - _xdebug_confd.stdout | length > 0
+            fail_msg: "xdebug settings module is not enabled in /etc/php/*/cli/conf.d/"
+            success_msg: "xdebug settings module enabled in cli conf.d"
+
+    - name: Verify | Report installed versions
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: MariaDB {{ _mariadb_version.stdout }},
+          PHP served {{ _lamp_probe.content }}
