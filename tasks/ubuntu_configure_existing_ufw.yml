@@ -1,9 +1,0 @@
----
-  - name: UFW | Allow incoming http & https
-    shell: "ufw allow {{item}}"
-    become: yes
-    ignore_errors: yes
-    with_items:
-      - http
-      - https
-

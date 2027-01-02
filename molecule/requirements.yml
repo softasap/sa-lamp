@@ -1,0 +1,12 @@
+collections:
+  - name: community.general
+    version: 10.5.0
+  - name: ansible.posix
+    version: 1.6.2
+  # community.mysql is now a redirect shim to ansible.mysql (renamed
+  # upstream). 5.2.1 avoids the mysql_native_password plugin issue on
+  # newer servers; community.mysql kept for the redirect target.
+  - name: ansible.mysql
+    version: 5.2.1
+  - name: community.mysql
+    version: 5.0.2

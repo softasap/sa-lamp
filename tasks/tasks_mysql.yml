@@ -1,0 +1,165 @@
+---
+# Installs the distribution's MySQL-compatible server (MariaDB), hardens it,
+# configures databases/users and adds the console helper. Distro-tracked on
+# every platform: no upstream repository is added.
+
+- name: MYSQL | Check if server binary is already present
+  ansible.builtin.command:
+    cmd: test -x /usr/bin/mariadb
+  register: mysql_present
+  changed_when: false
+  failed_when: false
+
+- name: MYSQL | Install (Debian-based systems)
+  when: ansible_os_family == "Debian"
+  block:
+    - name: MYSQL | Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+
+    - name: MYSQL | Install server
+      ansible.builtin.apt:
+        name: "{{ mysql_server_pkg }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart mysql
+
+- name: MYSQL | Install (EL systems)
+  when: ansible_os_family == "RedHat"
+  block:
+    - name: MYSQL | Install server
+      ansible.builtin.package:
+        name:
+          - "{{ mysql_server_pkg }}"
+          - "{{ mysql_client_pkg }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart mysql
+
+- name: MYSQL | Install (Alpine)
+  when: ansible_os_family == "Alpine"
+  block:
+    - name: MYSQL | Enable apk community repository (hosts py3-pymysql)
+      ansible.builtin.slurp:
+        src: /etc/apk/repositories
+      register: mysql_apk_repos
+      become: true
+
+    - name: MYSQL | Add community repository line
+      ansible.builtin.lineinfile:
+        path: /etc/apk/repositories
+        line: "{{ (mysql_apk_repos.content | b64decode).splitlines()
+                  | select('match', '.*/main$') | list | first
+                  | regex_replace('/main$', '/community') }}"
+        state: present
+      become: true
+
+    - name: MYSQL | Refresh apk index
+      ansible.builtin.command:
+        cmd: apk update
+      changed_when: false
+      become: true
+
+    - name: MYSQL | Install server from distribution repository
+      ansible.builtin.package:
+        name:
+          - "{{ mysql_server_pkg }}"
+          - "{{ mysql_client_pkg }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart mysql
+
+    - name: MYSQL | Initialize data directory (fresh install)
+      # The Alpine package ships an empty /var/lib/mysql; mariadbd refuses
+      # to start until the system tables exist. --user=mysql keeps them
+      # owned by the runtime user.
+      ansible.builtin.command:
+        cmd: mariadb-install-db --datadir=/var/lib/mysql --user=mysql
+        creates: /var/lib/mysql/mysql
+      become: true
+
+    # Alpine's mariadb-server.cnf ships `skip-networking` (socket-only); PHP
+    # needs loopback TCP to reach MariaDB (the LAMP round-trip). Normalize to
+    # the Debian/EL default of listening on 127.0.0.1.
+    - name: MYSQL | Enable loopback TCP networking (Alpine)
+      ansible.builtin.replace:
+        path: /etc/my.cnf.d/mariadb-server.cnf
+        regexp: '^skip-networking\s*$'
+        replace: '# skip-networking (sa-lamp: enable loopback TCP)'
+      become: true
+
+    - name: MYSQL | Bind MariaDB to loopback (Alpine)
+      ansible.builtin.lineinfile:
+        path: /etc/my.cnf.d/mariadb-server.cnf
+        regexp: '^bind-address\s*='
+        line: 'bind-address=127.0.0.1'
+        insertafter: '^\[mysqld\]'
+      become: true
+
+- name: MYSQL | Install PyMySQL driver
+  ansible.builtin.package:
+    name: "{{ mysql_python_pkg }}"
+    state: present
+  retries: 3
+  register: result
+  until: result is not failed
+  become: true
+
+- name: MYSQL | Ensure service is running
+  ansible.builtin.service:
+    name: mariadb
+    state: started
+    enabled: true
+  become: true
+  when: not docker_test | default(false)
+
+# Fresh installs leave root@localhost authenticating via the unix_socket
+# plugin (Debian/Alpine) or empty password (EL) - set the configured root
+# password once, on fresh installs only, via a socket connection.
+- name: MYSQL | Set root password (fresh install)
+  when:
+    - mysql_present.rc != 0
+    - not docker_test | default(false)
+  block:
+    - name: MYSQL | Alter root password to configured value
+      ansible.mysql.mysql_query:
+        query:
+          - ALTER USER '{{ mysql_root_user }}'@'localhost' IDENTIFIED BY '{{ mysql_root_password }}'
+          - FLUSH PRIVILEGES
+        login_unix_socket: "{{ mysql_socket }}"
+        login_user: "{{ mysql_root_user }}"
+      no_log: true
+      become: true
+
+- name: MYSQL | Write root client credentials
+  ansible.builtin.template:
+    src: root/my.cnf.j2
+    dest: /root/.my.cnf
+    mode: "0600"
+  no_log: true
+  become: true
+
+- name: MYSQL | Harden default installation
+  ansible.builtin.include_tasks: tasks_mysql_harden.yml
+  when:
+    - option_harden_mysql | bool
+    - not docker_test | default(false)
+
+- name: MYSQL | Configure databases and users
+  ansible.builtin.include_tasks: tasks_dbs_configure.yml
+
+- name: MYSQL | Install console helper for the ansible user
+  ansible.builtin.include_tasks: tasks_console_helper.yml

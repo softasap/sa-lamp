@@ -1,0 +1,9 @@
+# Managed by sa-lamp: LoadModule directives for the requested apache modules
+# on EL (RHEL/Rocky/Alma) httpd, which has no a2enmod equivalent. Only
+# modules with a known mapping are emitted; mod_ssl and mod_proxy_fcgi are
+# auto-loaded by their packages (harmless to double-declare if not).
+{% for m in apache_modules | default([]) %}
+{% if m in apache_el_module_map %}
+LoadModule {{ apache_el_module_map[m] }}
+{% endif %}
+{% endfor %}

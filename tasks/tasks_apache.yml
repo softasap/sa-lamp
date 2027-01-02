@@ -1,0 +1,111 @@
+---
+# Installs the Apache webserver and enables the requested modules.
+# Debian/Ubuntu: apache2 + a2enmod. Alpine: apache2 (apk) + LoadModule
+# uncomment. EL: httpd + a LoadModule conf in conf.modules.d.
+
+- name: APACHE | Install apache (Debian)
+  when: ansible_os_family == "Debian"
+  block:
+    - name: APACHE | Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+
+    - name: APACHE | Install apache2
+      ansible.builtin.apt:
+        name: apache2
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Enable module {{ item }}
+      community.general.apache2_module:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ apache_modules | default([]) }}"
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Deactivate default site
+      ansible.builtin.command: a2dissite 000-default
+      changed_when: false
+      when: apache2_disable_default | bool
+      become: true
+      notify: Restart apache2
+
+- name: APACHE | Install apache (Alpine)
+  when: ansible_os_family == "Alpine"
+  block:
+    - name: APACHE | Install apache2
+      ansible.builtin.package:
+        name: apache2
+        update_cache: true
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Install apk packages providing requested modules
+      ansible.builtin.package:
+        name: "{{ apache_alpine_module_packages[item] }}"
+        state: present
+      loop: "{{ apache_modules | default([]) | select('in', apache_alpine_module_packages) | list }}"
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Enable module in httpd.conf {{ item }}
+      ansible.builtin.replace:
+        path: /etc/apache2/httpd.conf
+        regexp: '^#\s*(LoadModule\s+{{ item }}_module\s+.*)$'
+        replace: '\1'
+      loop: "{{ apache_modules | default([]) }}"
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Deactivate default site
+      ansible.builtin.command: mv /etc/apache2/conf.d/default.conf /etc/apache2/conf.d/default.conf.disabled
+      args:
+        creates: /etc/apache2/conf.d/default.conf.disabled
+        removes: /etc/apache2/conf.d/default.conf
+      when: apache2_disable_default | bool
+      become: true
+      notify: Restart apache2
+
+- name: APACHE | Install httpd (EL)
+  when: ansible_os_family == "RedHat"
+  block:
+    - name: APACHE | Install httpd and mod_ssl
+      ansible.builtin.package:
+        name:
+          - httpd
+          - mod_ssl
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: APACHE | Enable modules in conf.modules.d
+      ansible.builtin.template:
+        src: apache/el-modules.conf.j2
+        dest: /etc/httpd/conf.modules.d/10-sa-lamp.conf
+        mode: "0644"
+      become: true
+      notify: Restart apache2
+
+- name: APACHE | Ensure apache is running
+  ansible.builtin.service:
+    name: "{{ apache_service }}"
+    state: started
+    enabled: true
+  become: true
+  when: not docker_test | default(false)

@@ -1,0 +1,44 @@
+---
+# Installs Composer (PHP dependency manager) from the official installer.
+# The legacy role wrote a per-php-version invoker script; the port installs
+# a single /usr/local/bin/composer that runs on the distro PHP.
+
+- name: COMPOSER | Check if composer is already installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/composer
+  register: _composer_installed
+
+- name: COMPOSER | Install Composer prerequisites
+  ansible.builtin.package:
+    name: "{{ php_composer_prereq }}"
+    state: present
+  retries: 3
+  register: result
+  until: result is not failed
+  become: true
+
+# Download + install only on first run; the temp-file flow is inherently
+# non-idempotent (download/delete churn), so gate it on composer's absence.
+- name: COMPOSER | Install Composer
+  ansible.builtin.get_url:
+    url: https://getcomposer.org/installer
+    dest: /tmp/composer-setup.php
+    mode: "0644"
+  retries: 3
+  register: result
+  until: result is not failed
+  become: true
+  when: not _composer_installed.stat.exists
+
+- name: COMPOSER | Run installer to /usr/local/bin
+  ansible.builtin.command:
+    cmd: "{{ php_bin }} /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer"
+    creates: /usr/local/bin/composer
+  become: true
+
+- name: COMPOSER | Cleanup installer
+  ansible.builtin.file:
+    path: /tmp/composer-setup.php
+    state: absent
+  become: true
+  when: not _composer_installed.stat.exists
