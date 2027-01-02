@@ -1,6 +1,6 @@
 # Basic lamp role (archived, splitted into separate roles)
 
-[![Build Status](https://travis-ci.org/softasap/sa-lamp.svg?branch=master)](https://travis-ci.org/softasap/sa-lamp)
+[![Build Status](https://github.com/softasap/sa-lamp/workflows/CI/badge.svg?event=push)](https://github.com/softasap/sa-lamp/actions?query=workflow%3ACI)
 
 # Update Dec 2018
 
