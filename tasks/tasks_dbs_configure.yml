@@ -1,0 +1,30 @@
+---
+# Manages databases and users via the mysql_* collection modules.
+# Requires PyMySQL on the target (installed in tasks_mysql.yml)
+# and the ansible.mysql collection on the controller.
+
+- name: MYSQL | Create databases
+  ansible.mysql.mysql_db:
+    name: "{{ item.name }}"
+    collation: "{{ item.collation | default('utf8mb4_general_ci') }}"
+    encoding: "{{ item.encoding | default('utf8mb4') }}"
+    state: present
+    login_unix_socket: "{{ mysql_socket }}"
+    login_user: "{{ mysql_root_user }}"
+    login_password: "{{ mysql_root_password }}"
+  loop: "{{ mysql_databases | default([]) }}"
+  no_log: true
+
+- name: MYSQL | Create users
+  ansible.mysql.mysql_user:
+    name: "{{ item.name }}"
+    host: "{{ item.host | default('localhost') }}"
+    password: "{{ item.password }}"
+    priv: "{{ item.priv | default('*.*:USAGE') }}"
+    state: "{{ item.state | default('present') }}"
+    append_privs: "{{ item.append_privs | default(false) }}"
+    login_unix_socket: "{{ mysql_socket }}"
+    login_user: "{{ mysql_root_user }}"
+    login_password: "{{ mysql_root_password }}"
+  loop: "{{ mysql_users | default([]) }}"
+  no_log: true

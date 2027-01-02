@@ -1,0 +1,146 @@
+---
+# Installs PHP for Apache. Debian/Ubuntu and Alpine use mod_php (the
+# distribution SAPI); EL 9 dropped mod_php, so php-fpm + proxy_fcgi is used
+# there. The legacy per-version family selector (5.4/5.5/5.6/7.0/7.1/7.2)
+# is removed - those releases are EOL; the distribution's PHP is installed.
+
+- name: PHP | Install core packages (Debian)
+  when: ansible_os_family == "Debian"
+  block:
+    - name: PHP | Install php + apache SAPI + mysql driver
+      ansible.builtin.apt:
+        name:
+          - "{{ php_base_pkg }}"
+          - "{{ php_apache_pkg }}"
+          - "{{ php_mysql_ext }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Install common extensions
+      ansible.builtin.apt:
+        name: "{{ php_common_ext }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Install additional core extensions
+      ansible.builtin.apt:
+        name: "{{ php_extensions_core | default([]) }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Install additional extensions
+      ansible.builtin.apt:
+        name: "{{ php_extensions | default([]) }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+- name: PHP | Install core packages (Alpine)
+  when: ansible_os_family == "Alpine"
+  block:
+    - name: PHP | Install php + apache SAPI + mysql driver
+      ansible.builtin.package:
+        name:
+          - "{{ php_base_pkg }}"
+          - "{{ php_apache_pkg }}"
+          - "{{ php_mysql_ext }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Install common extensions
+      ansible.builtin.package:
+        name: "{{ php_common_ext }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+- name: PHP | Install core packages (EL, php-fpm)
+  when: ansible_os_family == "RedHat"
+  block:
+    - name: PHP | Install php + php-fpm + mysql driver
+      ansible.builtin.package:
+        name:
+          - php
+          - php-fpm
+          - "{{ php_mysql_ext }}"
+          - php-cli
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Install common extensions
+      ansible.builtin.package:
+        name: "{{ php_common_ext }}"
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Wire php-fpm into httpd (proxy_fcgi)
+      ansible.builtin.copy:
+        dest: /etc/httpd/conf.d/php-fpm.conf
+        content: |
+          # Managed by sa-lamp: route .php through php-fpm (EL 9 has no mod_php).
+          LoadModule proxy_module modules/mod_proxy.so
+          LoadModule proxy_fcgi_module modules/mod_proxy_fcgi.so
+          <FilesMatch \.php$>
+              SetHandler "proxy:unix:/run/php-fpm/www.sock|fcgi://localhost"
+          </FilesMatch>
+          DirectoryIndex index.php
+        mode: "0644"
+      become: true
+      notify: Restart apache2
+
+    - name: PHP | Start and enable php-fpm
+      ansible.builtin.service:
+        name: php-fpm
+        state: started
+        enabled: true
+      become: true
+      when: not docker_test | default(false)
+
+    # On SELinux-enforcing EL, php-fpm runs in the httpd_t domain and is
+    # denied outbound TCP to MariaDB's port (3306) unless this boolean is
+    # set — the LAMP round-trip fails with "Permission denied" otherwise.
+    - name: PHP | Allow httpd/php-fpm to reach MariaDB (SELinux enforcing)
+      ansible.posix.seboolean:
+        name: httpd_can_network_connect_db
+        state: true
+        persistent: true
+      become: true
+      when: ansible_selinux.mode | default('disabled') == 'enforcing'
+
+- name: PHP | Install Xdebug
+  ansible.builtin.include_tasks: tasks_xdebug.yml
+  when: option_install_xdebug | bool
+  tags:
+    - xdebug

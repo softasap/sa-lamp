@@ -1,0 +1,10 @@
+collections:
+  - name: community.general
+    version: 10.5.0
+  - name: ansible.posix
+    version: 1.6.2
+  - name: community.docker
+  - name: ansible.mysql
+    version: 5.2.1
+  - name: community.mysql
+    version: 5.0.2

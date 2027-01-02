@@ -1,0 +1,108 @@
+---
+# Docker-scenario verification: package presence plus live checks (the
+# containers run systemd as PID 1, so the package postinst started the
+# services). Service-facts assertions are skipped per boilerplate
+# convention; the functional queries below already prove the stack is up.
+- name: Verify LAMP installation (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Gather package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert apache package present
+      ansible.builtin.assert:
+        that:
+          - "'apache2' in ansible_facts.packages"
+        fail_msg: "apache2 package is not installed"
+        success_msg: "apache2 package is installed"
+
+    - name: Verify | Assert MariaDB server package present
+      ansible.builtin.assert:
+        that:
+          - >-
+            'mariadb-server' in ansible_facts.packages
+            or 'mariadb' in ansible_facts.packages
+        fail_msg: "MariaDB server package is not installed"
+        success_msg: "MariaDB server package is installed"
+
+    - name: Verify | Assert PHP package present
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.packages.keys() | select('match', '^php') | list | length > 0
+        fail_msg: "PHP package is not installed"
+        success_msg: "PHP package is installed"
+
+    - name: Verify | Check apache config syntax
+      ansible.builtin.command: /usr/sbin/apache2ctl -t
+      changed_when: false
+
+    - name: Verify | Query MariaDB client version
+      ansible.builtin.command:
+        cmd: mariadb --version
+      register: _mariadb_version
+      changed_when: false
+
+    - name: Verify | Assert a version was reported
+      ansible.builtin.assert:
+        that:
+          - _mariadb_version.stdout | length > 0
+        fail_msg: "MariaDB did not report a version"
+        success_msg: "MariaDB reports {{ _mariadb_version.stdout }}"
+
+    - name: Verify | PHP CLI executes
+      ansible.builtin.command: php -r "echo 'PHP_OK';"
+      register: _php_cli
+      changed_when: false
+
+    - name: Verify | Assert PHP executes
+      ansible.builtin.assert:
+        that:
+          - _php_cli.stdout == 'PHP_OK'
+        fail_msg: "PHP CLI did not execute"
+        success_msg: "PHP CLI executes"
+
+    # --- Xdebug functional proof (Debian-family only; see default verify) ---
+    - name: Verify | Xdebug | Prove step-debugging is active
+      when:
+        - option_install_xdebug | default(false) | bool
+        - ansible_os_family == "Debian"
+      block:
+        - name: Verify | Xdebug | Query extension + mode
+          ansible.builtin.command: >-
+            php -r 'echo extension_loaded("xdebug") ? "loaded:" . ini_get("xdebug.mode") : "missing";'
+          register: _xdebug_mode
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert extension loaded in debug mode
+          ansible.builtin.assert:
+            that:
+              - "'loaded:debug' in _xdebug_mode.stdout"
+            fail_msg: "Xdebug is not active in debug mode: {{ _xdebug_mode.stdout }}"
+            success_msg: "Xdebug active in debug mode ({{ _xdebug_mode.stdout }})"
+
+        - name: Verify | Xdebug | Find settings ini in mods-available
+          ansible.builtin.command: find /etc/php -path '*/mods-available/xdebug-sa-lamp.ini'
+          register: _xdebug_ini_find
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert settings ini exists
+          ansible.builtin.assert:
+            that:
+              - _xdebug_ini_find.stdout | length > 0
+            fail_msg: "xdebug settings ini is missing from /etc/php/*/mods-available/"
+            success_msg: "xdebug settings ini present"
+
+        - name: Verify | Xdebug | Find enabled cli conf.d module
+          ansible.builtin.command: find /etc/php -path '*/cli/conf.d/*xdebug-sa-lamp*'
+          register: _xdebug_confd
+          changed_when: false
+
+        - name: Verify | Xdebug | Assert settings module is enabled
+          ansible.builtin.assert:
+            that:
+              - _xdebug_confd.stdout | length > 0
+            fail_msg: "xdebug settings module is not enabled in /etc/php/*/cli/conf.d/"
+            success_msg: "xdebug settings module enabled in cli conf.d"

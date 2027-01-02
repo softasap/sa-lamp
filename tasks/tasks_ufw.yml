@@ -1,0 +1,18 @@
+---
+# Allows incoming http/https through an existing UFW firewall (Debian/Ubuntu).
+
+- name: UFW | Allow incoming http
+  community.general.ufw:
+    rule: allow
+    port: "80"
+    proto: tcp
+  become: true
+  when: ansible_os_family == "Debian"
+
+- name: UFW | Allow incoming https
+  community.general.ufw:
+    rule: allow
+    port: "443"
+    proto: tcp
+  become: true
+  when: ansible_os_family == "Debian"

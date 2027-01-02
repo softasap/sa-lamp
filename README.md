@@ -2,22 +2,25 @@
 
 [![Build Status](https://travis-ci.org/softasap/sa-lamp.svg?branch=master)](https://travis-ci.org/softasap/sa-lamp)
 
-
 # Update Dec 2018
 
 Actually, this role is combination of `sa-mysql`, `sa-apache`, `sa-apache-php`.
-Also, if you are looking into php in fpm mode, that might want to look into `sa-nginx` and `sa-php-fpm`. 
+Also, if you are looking into php in fpm mode, that might want to look into `sa-nginx` and `sa-php-fpm`.
+
+> **Update Dec 2026 (boilerplate port)** — this role has been migrated onto
+> the current `sa-A-sample` boilerplate (Poetry + molecule libvirt/docker +
+> GitHub Actions CI). The stack is now installed from distribution
+> repositories on Ubuntu (noble/jammy), Debian (trixie/bookworm), EL 9
+> (Rocky) and Alpine 3.19. See the new sections at the end for what changed,
+> in particular "MySQL → MariaDB" and "PHP version policy".
 
 # Background
 
-
 ## Challenges to address
   * Optionally install MySQL (you might use external database)
-  * Install Lamp  
+  * Install Lamp
 
 Let's go step by step.
-
-
 
 ## Describing desired components
 
@@ -37,7 +40,6 @@ Let's list both package dependencies and needed php extensions.
     - php5-gd
 ```
 
-
 ## Optional MySQL installation
 
 In order to install MySQl, you will need to specify desired mysql root credentials only.
@@ -46,7 +48,6 @@ In order to install MySQl, you will need to specify desired mysql root credentia
   mysql_root_user: root
   mysql_root_password: SOMEROOTSECUREPASSWORD
 ```
-
 
 ## LAMP installation
 For LAMP we have ability to install apache either in worker or prefork mode.
@@ -58,8 +59,6 @@ Nowadays worker is preferable.
 
   php_family: default # 5.4 | 5.5 | 5.6 | 7.0 | default
 ```
-
-
 
 ## Usage example
 
@@ -73,12 +72,14 @@ Nowadays worker is preferable.
 
 ```
 
-
 ### Version History
 
 1.4.0  In OAndrey repo used, the oldest php supported is 5.6 now
 1.3.0  (cosmetic) Fixed mess with tags in meta
 1.2.0  Support for ansible 2.0 syntax ; Introduced tests for 16.04
+
+(unreleased) Boilerplate port to sa-A-sample (Poetry + libvirt/docker molecule
++ GitHub Actions). No release number assigned — see "Boilerplate port" below.
 
 
 Usage with ansible galaxy workflow
@@ -102,6 +103,74 @@ Please adjust the path accordingly.
 
 ```
 
+## Supported platforms (boilerplate port)
+
+| Family | Releases | MySQL leg | Apache | PHP |
+|---|---|---|---|---|
+| Ubuntu | noble, jammy | mariadb-server | apache2 | php + mod_php |
+| Debian | trixie, bookworm | mariadb-server | apache2 | php + mod_php |
+| EL (Rocky) | 9 | mariadb-server | httpd | php-fpm (no mod_php) |
+| Alpine | 3.19 | mariadb | apache2 | php8 + mod_php |
+
+## MySQL → MariaDB (boilerplate port)
+
+The legacy role installed `mysql-server`, which on Ubuntu pulled Oracle MySQL
+8.0 (and on Debian resolved to MariaDB). The distribution's MySQL-compatible
+server on Debian, EL and Alpine today is **MariaDB**, and it is a drop-in on
+Ubuntu too. To keep one consistent, distro-tracked behaviour across the whole
+matrix the port installs **MariaDB** (the `mariadb-server` / `mariadb`
+package) everywhere. The role's `mysql_*` variable names are preserved, so
+existing playbooks keep working; only the underlying server changed.
+
+## PHP version policy (boilerplate port)
+
+The legacy `php_family` selector (5.4 / 5.5 / 5.6 / 7.0 / 7.1 / 7.2) has been
+removed. Those PHP releases are **end-of-life** and the `ppa:ondrej/php`
+repository the old role used no longer serves them. The port always installs
+the distribution's PHP (8.x) via `php_family: default`; any other value is
+ignored. The `xmlrpc` extension (in the legacy default list) was removed
+upstream in PHP 8 and is no longer installed.
+
+## Xdebug (boilerplate port)
+
+The legacy role compiled Xdebug **2.5.5** from source — a release that predates
+PHP 8 and cannot load under it. `option_install_xdebug` (default `false`) now
+installs the distribution `php-xdebug` package (Xdebug 3.x). The legacy
+`xdebug_remote_*` options are mapped to Xdebug 3 syntax on Debian-family hosts.
+
+## Composer
+
+`option_install_composer` (default `true`) installs Composer from the official
+installer into `/usr/local/bin/composer`. The legacy per-php-version invoker
+scripts are dropped in favour of a single `composer` binary.
+
+## Boilerplate port (what changed under the hood)
+
+* **Tooling**: Poetry environment (`pyproject.toml` / `poetry.lock` /
+  `poetry.toml` / `.python-version`), pinned `molecule==25.1.0`,
+  `ansible-lint`, `yamllint`, pre-commit hooks.
+* **Molecule**: libvirt-backed default scenario (ubuntu2404, debian13, rocky9,
+  alpine319) and a docker CI scenario (geerlingguy ubuntu2404/ubuntu2604 with
+  the safe cgroup-v2 recipe).
+* **CI**: GitHub Actions `ci.yml` (yamllint + ansible-lint; docker molecule)
+  and `release.yml` (Galaxy import on tags).
+* **Acceptance testing**: `molecule/default/verify.yml` runs a GOLD round-trip
+  — it writes a PHP probe into the docroot that connects to MariaDB and reads
+  back the server version through Apache, proving the whole LAMP path
+  end-to-end.
+
+## Local development
+
+```bash
+poetry install
+MOLECULE_TEST_ROLE=sa-lamp poetry run molecule test -s default   # libvirt/KVM
+MOLECULE_TEST_ROLE=sa-lamp poetry run molecule test -s docker    # CI path
+poetry run yamllint .
+poetry run ansible-lint
+```
+
+See `molecule/default/INSTALL.rst` for the libvirt/vagrant-libvirt
+prerequisites.
 
 Copyright and license
 ---------------------
